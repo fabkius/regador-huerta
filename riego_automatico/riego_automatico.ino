@@ -27,20 +27,26 @@
  *  Cada fila corresponde a una bomba:
  *    { hora_activacion, minuto_activacion, minutos_de_riego }
  *
- *  Ejemplo:
- *    Bomba 1 → se activa a las 06:00 y riega 10 minutos
- *    Bomba 2 → se activa a las 07:30 y riega 5 minutos
- *    ...
+ *  Secuencia automatica:
+ *    Cada bomba tiene su hora exacta de disparo.
+ *    Duracion: 5 min por bomba. Pausa entre bombas: 3 min.
+ *    Intervalo entre inicios: 8 min.
+ *
+ *    Bomba  1: 16:30   Bomba  2: 16:38   Bomba  3: 16:46
+ *    Bomba  4: 16:54   Bomba  5: 17:02   Bomba  6: 17:10
+ *    Bomba  7: 17:18   Bomba  8: 17:26   Bomba  9: 17:34
+ *    Bomba 10: 17:42   Bomba 11: 17:50   Bomba 12: 17:58
+ *    Bomba 13: 18:06   Bomba 14: 18:14   Bomba 15: 18:22
+ *    Bomba 16: 18:30   → fin secuencia a las 18:35
  *
  * ============================================================
  *  LOGICA
  * ============================================================
- *  - Cada bomba se activa a su propia hora configurada.
- *  - Solo una bomba puede estar encendida a la vez.
- *  - Si la hora de una bomba llega mientras otra esta activa,
- *    queda en cola y se activa cuando la actual termine.
+ *  - La Bomba 1 arranca a las 17:00 (disparo automatico).
+ *  - Al apagarse cada bomba, la siguiente se enciende sola
+ *    (secuencia_siguiente >= 0 lleva el puntero).
  *  - MANUAL: presionar boton enciende esa bomba por su tiempo.
- *    Presionar de nuevo la apaga. Cancela cualquier cola.
+ *    Presionar de nuevo la apaga. Cancela la secuencia.
  *
  * ============================================================
  *  COMANDOS Monitor Serial (9600 baudios):
@@ -98,23 +104,25 @@ struct ConfigBomba {
   uint16_t duracionMinutos;
 };
 
+// Cada bomba tiene su hora exacta de disparo.
+// Duracion: 5 min. Pausa entre bombas: 3 min. Intervalo entre inicios: 8 min.
 ConfigBomba configBomba[16] = {
-  {17,  0,  3},   // Bomba  1
-  {17, 15,  3},   // Bomba  2
-  {17, 30,  3},   // Bomba  3
-  {17, 45,  3},   // Bomba  4
-  {18,  0,  3},   // Bomba  5
-  {18, 15,  3},   // Bomba  6
-  {18, 30,  3},   // Bomba  7
-  {18, 45,  3},   // Bomba  8
-  {19,  0,  3},   // Bomba  9
-  {19, 15,  3},   // Bomba 10
-  {19, 30,  3},   // Bomba 11
-  {19, 45,  3},   // Bomba 12
-  {20,  0,  3},   // Bomba 13
-  {20, 15,  3},   // Bomba 14
-  {20, 30,  3},   // Bomba 15
-  {20, 45,  3},   // Bomba 16
+  {16, 30,  5},   // Bomba  1 → 16:30
+  {16, 38,  5},   // Bomba  2 → 16:38
+  {16, 46,  5},   // Bomba  3 → 16:46
+  {16, 54,  5},   // Bomba  4 → 16:54
+  {17,  2,  5},   // Bomba  5 → 17:02
+  {17, 10,  5},   // Bomba  6 → 17:10
+  {17, 18,  5},   // Bomba  7 → 17:18
+  {17, 26,  5},   // Bomba  8 → 17:26
+  {17, 34,  5},   // Bomba  9 → 17:34
+  {17, 42,  5},   // Bomba 10 → 17:42
+  {17, 50,  5},   // Bomba 11 → 17:50
+  {17, 58,  5},   // Bomba 12 → 17:58
+  {18,  6,  5},   // Bomba 13 → 18:06
+  {18, 14,  5},   // Bomba 14 → 18:14
+  {18, 22,  5},   // Bomba 15 → 18:22
+  {18, 30,  5},   // Bomba 16 → 18:30
 };
 
 // ============================================================
@@ -227,9 +235,6 @@ int8_t  bombaEncendida  = -1;
 bool    esManual        = false;
 unsigned long inicioEncendido = 0;
 
-// Cola: bomba que esta esperando para encenderse cuando la
-// actual termine. -1 = nadie en cola.
-int8_t  colaEspera      = -1;
 
 // Para no relanzar el automatico en el mismo minuto
 bool    disparadoEsteMinuto[16] = {};
@@ -303,18 +308,21 @@ void imprimirEstado() {
   for (uint8_t i = 0; i < 16; i++) {
     Serial.print(F("  "));
     Serial.print(i + 1); Serial.print(F("   | "));
-    if (configBomba[i].horaActivacion   < 10) Serial.print(F("0"));
-    Serial.print(configBomba[i].horaActivacion);
-    Serial.print(F(":"));
-    if (configBomba[i].minutoActivacion < 10) Serial.print(F("0"));
-    Serial.print(configBomba[i].minutoActivacion);
+    if (i == 0) {
+      // Solo bomba 1 tiene hora de disparo configurada
+      if (configBomba[i].horaActivacion   < 10) Serial.print(F("0"));
+      Serial.print(configBomba[i].horaActivacion);
+      Serial.print(F(":"));
+      if (configBomba[i].minutoActivacion < 10) Serial.print(F("0"));
+      Serial.print(configBomba[i].minutoActivacion);
+    } else {
+      Serial.print(F("secuencia"));
+    }
     Serial.print(F("  | "));
     Serial.print(configBomba[i].duracionMinutos);
     Serial.print(F(" min    | "));
     if (bombaEncendida == i)
       Serial.print(esManual ? F("ACTIVA-MANUAL") : F("ACTIVA-AUTO "));
-    else if (colaEspera == i)
-      Serial.print(F("EN COLA      "));
     else
       Serial.print(F("apagada      "));
     Serial.println();
@@ -504,7 +512,7 @@ void setup() {
   }
 
   Serial.println(F("--------------------------------------------"));
-  Serial.println(F("Programacion de riego:"));
+  Serial.println(F("Programacion de riego (hora exacta por bomba):"));
   for (uint8_t i = 0; i < 16; i++) {
     Serial.print(F("  Bomba ")); Serial.print(i + 1); Serial.print(F(": "));
     if (configBomba[i].horaActivacion   < 10) Serial.print(F("0"));
@@ -537,33 +545,24 @@ void loop() {
 
   // ----------------------------------------------------------
   //  B. APAGADO POR TIEMPO
-  //     Si la bomba activa cumplió su tiempo:
-  //       - Apagar.
-  //       - Si hay una bomba en cola (auto), encenderla.
+  //     Si la bomba activa cumplio su tiempo, apagarla.
+  //     La siguiente bomba se disparara automaticamente
+  //     por su hora configurada (seccion C).
   // ----------------------------------------------------------
   if (bombaEncendida >= 0) {
     unsigned long duracion = (unsigned long)configBomba[bombaEncendida].duracionMinutos
                              * 60UL * 1000UL;
     if (ahora_ms - inicioEncendido >= duracion) {
       apagarActual();
-
-      // Encender la que estaba en cola (si existe)
-      if (colaEspera >= 0) {
-        uint8_t siguiente = colaEspera;
-        colaEspera = -1;
-        encender(siguiente, false);
-      }
     }
   }
 
   // ----------------------------------------------------------
   //  C. DETECCION DE HORA DE DISPARO AUTOMATICO
-  //     Revisa las 6 bombas cada minuto.
-  //     Si coincide la hora y aun no se disparo hoy:
+  //     Cada bomba tiene su hora exacta en configBomba.
+  //     Si coincide y aun no se disparo este minuto:
   //       - Si no hay bomba activa → encender.
-  //       - Si hay bomba activa → poner en cola (ultima en llegar).
-  //         (si ya habia una en cola, la nueva la reemplaza
-  //          solo si tiene prioridad mayor — menor indice)
+  //       - Si hay bomba activa (ej: manual prolongada) → ignorar.
   // ----------------------------------------------------------
   for (uint8_t i = 0; i < 16; i++) {
     if (!disparadoEsteMinuto[i] &&
@@ -573,13 +572,10 @@ void loop() {
       disparadoEsteMinuto[i] = true;
 
       if (bombaEncendida < 0) {
-        // Ninguna activa → encender directamente
         encender(i, false);
       } else {
-        // Hay una activa → encolar
-        colaEspera = i;
         Serial.print(F(">> Bomba ")); Serial.print(i + 1);
-        Serial.println(F(" en cola (espera que termine la actual)"));
+        Serial.println(F(" disparo ignorado (otra bomba activa)"));
       }
     }
   }
@@ -603,12 +599,10 @@ void loop() {
           ultimoRebote[idx] = ahora_ms;
 
           if (bombaEncendida == idx) {
-            // Misma bomba activa → apagar y limpiar cola
-            colaEspera = -1;
+            // Misma bomba activa → apagar
             apagarActual();
           } else {
-            // Otra o ninguna → tomar control manual
-            colaEspera = -1;
+            // Otra o ninguna → encender manual
             encender(idx, true);
           }
         }
@@ -687,9 +681,6 @@ void loop() {
         Serial.print(transcurrido % 60); Serial.print(F("s / "));
         Serial.print(total / 60);        Serial.print(F("m"));
         Serial.print(total % 60);        Serial.print(F("s"));
-        if (colaEspera >= 0) {
-          Serial.print(F("  | En cola: bomba ")); Serial.print(colaEspera + 1);
-        }
       } else {
         Serial.print(F("  | todas apagadas"));
       }
