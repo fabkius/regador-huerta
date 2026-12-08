@@ -35,9 +35,10 @@
  *    Bomba  1: 16:30   Bomba  2: 16:38   Bomba  3: 16:46
  *    Bomba  4: 16:54   Bomba  5: 17:02   Bomba  6: 17:10
  *    Bomba  7: 17:18   Bomba  8: 17:26   Bomba  9: 17:34
- *    Bomba 10: 17:42   Bomba 11: 17:50   Bomba 12: 17:58
- *    Bomba 13: 18:06   Bomba 14: 18:14   Bomba 15: 18:22
- *    Bomba 16: 18:30   → fin secuencia a las 18:35
+ *    Bomba 10: 17:42 (10 min)
+ *    Bomba 11: 17:55   Bomba 12: 18:03   Bomba 13: 18:11
+ *    Bomba 14: 18:19   Bomba 15: 18:27   Bomba 16: 18:35
+ *    → fin secuencia a las 18:40
  *
  * ============================================================
  *  LOGICA
@@ -105,24 +106,24 @@ struct ConfigBomba {
 };
 
 // Cada bomba tiene su hora exacta de disparo.
-// Duracion: 5 min. Pausa entre bombas: 3 min. Intervalo entre inicios: 8 min.
+// Duracion: 5 min (excepto bomba 10: 10 min). Pausa entre bombas: 3 min.
 ConfigBomba configBomba[16] = {
-  {16, 30,  5},   // Bomba  1 → 16:30
-  {16, 38,  5},   // Bomba  2 → 16:38
-  {16, 46,  5},   // Bomba  3 → 16:46
-  {16, 54,  5},   // Bomba  4 → 16:54
-  {17,  2,  5},   // Bomba  5 → 17:02
-  {17, 10,  5},   // Bomba  6 → 17:10
-  {17, 18,  5},   // Bomba  7 → 17:18
-  {17, 26,  5},   // Bomba  8 → 17:26
-  {17, 34,  5},   // Bomba  9 → 17:34
-  {17, 42,  5},   // Bomba 10 → 17:42
-  {17, 50,  5},   // Bomba 11 → 17:50
-  {17, 58,  5},   // Bomba 12 → 17:58
-  {18,  6,  5},   // Bomba 13 → 18:06
-  {18, 14,  5},   // Bomba 14 → 18:14
-  {18, 22,  5},   // Bomba 15 → 18:22
-  {18, 30,  5},   // Bomba 16 → 18:30
+  {16, 30,  5},   // Bomba  1 → 16:30, termina 16:35
+  {16, 38,  5},   // Bomba  2 → 16:38, termina 16:43
+  {16, 46,  5},   // Bomba  3 → 16:46, termina 16:51
+  {16, 54,  5},   // Bomba  4 → 16:54, termina 16:59
+  {17,  2,  5},   // Bomba  5 → 17:02, termina 17:07
+  {17, 10,  5},   // Bomba  6 → 17:10, termina 17:15
+  {17, 18,  5},   // Bomba  7 → 17:18, termina 17:23
+  {17, 26,  5},   // Bomba  8 → 17:26, termina 17:31
+  {17, 34,  5},   // Bomba  9 → 17:34, termina 17:39
+  {17, 42, 10},   // Bomba 10 → 17:42, termina 17:52  ← 10 min
+  {17, 55,  5},   // Bomba 11 → 17:55, termina 18:00
+  {18,  3,  5},   // Bomba 12 → 18:03, termina 18:08
+  {18, 11,  5},   // Bomba 13 → 18:11, termina 18:16
+  {18, 19,  5},   // Bomba 14 → 18:19, termina 18:24
+  {18, 27,  5},   // Bomba 15 → 18:27, termina 18:32
+  {18, 35,  5},   // Bomba 16 → 18:35, termina 18:40
 };
 
 // ============================================================
@@ -235,6 +236,12 @@ int8_t  bombaEncendida  = -1;
 bool    esManual        = false;
 unsigned long inicioEncendido = 0;
 
+// ------------------------------------------------------------
+//  SECUENCIA DE RECUPERACION (boton 16)
+//  Recorre bombas 0-14 (bombas 1-15) con sus tiempos configurados.
+//  secRecIdx: indice de la proxima bomba a encender (-1 = inactiva)
+// ------------------------------------------------------------
+int8_t  secRecIdx = -1;   // -1 = secuencia de recuperacion inactiva
 
 // Para no relanzar el automatico en el mismo minuto
 bool    disparadoEsteMinuto[16] = {};
@@ -274,6 +281,48 @@ void encender(uint8_t idx, bool manual) {
 }
 
 // ============================================================
+//  SECUENCIA DE RECUPERACION
+//  Iniciada por el boton 16 (indice 15).
+//  Recorre bombas 0-14 en orden, respetando duracionMinutos de
+//  cada una. El automatico por hora sigue funcionando en paralelo
+//  (si llega la hora de una bomba mientras la recuperacion esta
+//  activa, se ignora para no interferir).
+// ============================================================
+
+void cancelarRecuperacion() {
+  if (secRecIdx >= 0) {
+    secRecIdx = -1;
+    apagarActual();
+    Serial.println(F(">> Recuperacion CANCELADA"));
+    lcd.setCursor(0, 1);
+    lcd.print(F("Recup. cancelada"));
+  }
+}
+
+void iniciarRecuperacion() {
+  apagarActual();
+  secRecIdx = 0;
+  encender(secRecIdx, false);
+  secRecIdx++;     // apunta a la siguiente para cuando la actual termine
+  Serial.println(F(">> Recuperacion INICIADA (bombas 1-15)"));
+}
+
+// Avanza al siguiente paso. Llamada desde el bloque B del loop
+// cuando la bomba activa termina y secRecIdx >= 0.
+void avanzarRecuperacion() {
+  if (secRecIdx < 15) {
+    encender(secRecIdx, false);
+    secRecIdx++;
+  } else {
+    // Termino bomba 15 (ultimo paso de la recuperacion)
+    secRecIdx = -1;
+    Serial.println(F(">> Recuperacion COMPLETADA (bombas 1-15)"));
+    lcd.setCursor(0, 1);
+    lcd.print(F("Recup. completa "));
+  }
+}
+
+// ============================================================
 //  CONFIGURACION INTERACTIVA DEL RELOJ
 // ============================================================
 enum EstadoConfig {
@@ -283,7 +332,12 @@ enum EstadoConfig {
 };
 EstadoConfig estadoConfig = NORMAL;
 int cfg_anio, cfg_mes, cfg_dia, cfg_hora, cfg_minuto, cfg_segundo;
-String bufferSerial = "";
+
+// Buffer serial de tama\u00f1o fijo — evita fragmentacion del heap
+// causada por concatenaciones dinamicas con String
+#define SERIAL_BUF_MAX 16
+char    bufferSerial[SERIAL_BUF_MAX];
+uint8_t bufferSerialLen = 0;
 
 void imprimirTiempo(TiempoRTC &t) {
   Serial.print(t.anio);                                    Serial.print(F("/"));
@@ -353,17 +407,21 @@ void iniciarConfiguracionRTC() {
   Serial.print(F("Anio (ej: 2026): "));
 }
 
-void procesarLineaConfig(String linea) {
-  linea.trim();
-  if (linea.length() == 0) return;
+void procesarLineaConfig(char* linea) {
+  // Eliminar espacios y CR/LF al final
+  uint8_t len = strlen(linea);
+  while (len > 0 && (linea[len-1] == ' ' || linea[len-1] == '\r' || linea[len-1] == '\n')) {
+    linea[--len] = '\0';
+  }
+  if (len == 0) return;
 
-  for (uint8_t k = 0; k < linea.length(); k++) {
+  for (uint8_t k = 0; k < len; k++) {
     if (!isDigit(linea[k])) {
       Serial.println(F("[!] Solo numeros."));
       repreguntarConfig(); return;
     }
   }
-  int v = linea.toInt();
+  int v = atoi(linea);
 
   switch (estadoConfig) {
     case ESPERANDO_ANIO:
@@ -437,21 +495,30 @@ void leerSerial() {
   while (Serial.available() > 0) {
     char c = (char)Serial.read();
     if (c == '\n' || c == '\r') {
-      if (bufferSerial.length() > 0) {
+      if (bufferSerialLen > 0) {
+        bufferSerial[bufferSerialLen] = '\0';   // terminar cadena
+
         if (estadoConfig != NORMAL) {
           procesarLineaConfig(bufferSerial);
         } else {
-          bufferSerial.trim();
-          bufferSerial.toUpperCase();
-          if      (bufferSerial == "SET")    iniciarConfiguracionRTC();
-          else if (bufferSerial == "HORA")   imprimirHoraActual();
-          else if (bufferSerial == "ESTADO") imprimirEstado();
+          // Convertir a mayusculas in-place
+          for (uint8_t k = 0; k < bufferSerialLen; k++)
+            bufferSerial[k] = toupper(bufferSerial[k]);
+
+          if      (strcmp(bufferSerial, "SET")    == 0) iniciarConfiguracionRTC();
+          else if (strcmp(bufferSerial, "HORA")   == 0) imprimirHoraActual();
+          else if (strcmp(bufferSerial, "ESTADO") == 0) imprimirEstado();
           else    Serial.println(F("Comandos: SET | HORA | ESTADO"));
         }
-        bufferSerial = "";
+        bufferSerialLen = 0;
+        bufferSerial[0] = '\0';
       }
     } else {
-      bufferSerial += c;
+      // Agregar caracter solo si hay espacio (reservar 1 para '\0')
+      if (bufferSerialLen < SERIAL_BUF_MAX - 1) {
+        bufferSerial[bufferSerialLen++] = c;
+      }
+      // Si se llena, descartar silenciosamente (comando invalido de todos modos)
     }
   }
 }
@@ -533,6 +600,8 @@ void loop() {
   leerSerial();
   if (estadoConfig != NORMAL) return;
 
+  // Una sola lectura del RTC por iteracion del loop.
+  // Todas las secciones (A, C, E) reutilizan este valor.
   TiempoRTC ahora = ds1302_getDateTime();
 
   // ----------------------------------------------------------
@@ -546,14 +615,21 @@ void loop() {
   // ----------------------------------------------------------
   //  B. APAGADO POR TIEMPO
   //     Si la bomba activa cumplio su tiempo, apagarla.
-  //     La siguiente bomba se disparara automaticamente
-  //     por su hora configurada (seccion C).
+  //     Si hay secuencia de recuperacion activa, avanzar
+  //     al siguiente paso. Si no, el automatico por hora
+  //     se encarga de la siguiente (seccion C).
   // ----------------------------------------------------------
   if (bombaEncendida >= 0) {
     unsigned long duracion = (unsigned long)configBomba[bombaEncendida].duracionMinutos
                              * 60UL * 1000UL;
     if (ahora_ms - inicioEncendido >= duracion) {
-      apagarActual();
+      if (secRecIdx >= 0) {
+        // Recuperacion activa: encender la siguiente bomba
+        avanzarRecuperacion();
+      } else {
+        // Sin recuperacion: apagar y dejar que el RTC dispare la siguiente
+        apagarActual();
+      }
     }
   }
 
@@ -582,34 +658,57 @@ void loop() {
 
   // ----------------------------------------------------------
   //  D. BOTONERA MATRIZ 4x4
-  //     Escaneo por filas: baja una fila a LOW, lee columnas.
-  //     Tecla presionada → columna lee LOW.
-  //     Mapeo: bomba = fila*4 + columna  (0-indexed)
-  //     Toggle: misma bomba activa → apagar | otra → encender
+  //
+  //  Boton 16 (indice 15) — comportamiento especial:
+  //    · Sin secuencia activa → inicia recuperacion bombas 1-15
+  //    · Con secuencia activa → cancela la secuencia
+  //
+  //  Botones 1-15 (indices 0-14):
+  //    · Si hay recuperacion activa → la cancela (cualquier boton)
+  //    · Sin recuperacion → toggle manual normal
   // ----------------------------------------------------------
   for (uint8_t r = 0; r < 4; r++) {
-    digitalWrite(MATRIZ_FILAS[r], LOW);   // activar fila
-    delayMicroseconds(50);                // estabilizar
+    digitalWrite(MATRIZ_FILAS[r], LOW);
+    delayMicroseconds(50);
 
     for (uint8_t c = 0; c < 4; c++) {
-      uint8_t idx = r * 4 + c;           // indice de bomba 0-15
+      uint8_t idx = r * 4 + c;
 
       if (digitalRead(MATRIZ_COLUMNAS[c]) == LOW) {
         if (ahora_ms - ultimoRebote[idx] > DEBOUNCE_MS) {
           ultimoRebote[idx] = ahora_ms;
 
-          if (bombaEncendida == idx) {
-            // Misma bomba activa → apagar
-            apagarActual();
+          if (idx == 15) {
+            // --- BOTON 16: arranque / reinicio / cancelacion ---
+            if (secRecIdx >= 0) {
+              // Secuencia en curso → cancelar
+              cancelarRecuperacion();
+            } else {
+              // Sin secuencia → iniciar (o reiniciar desde cero)
+              iniciarRecuperacion();
+            }
+
           } else {
-            // Otra o ninguna → encender manual
-            encender(idx, true);
+            // --- BOTONES 1-15: modo manual normal ---
+            // Si hay recuperacion activa, encender manualmente
+            // la pausa — la secuencia se cancela porque el
+            // usuario tomo el control explicitamente.
+            if (secRecIdx >= 0) {
+              cancelarRecuperacion();  // apaga bomba actual de la secuencia
+            }
+            if (bombaEncendida == (int8_t)idx) {
+              // Misma bomba activa → apagar
+              apagarActual();
+            } else {
+              // Otra o ninguna → encender en modo manual
+              encender(idx, true);
+            }
           }
         }
       }
     }
 
-    digitalWrite(MATRIZ_FILAS[r], HIGH);  // desactivar fila
+    digitalWrite(MATRIZ_FILAS[r], HIGH);
   }
 
   // ----------------------------------------------------------
@@ -622,35 +721,36 @@ void loop() {
   if (ahora_ms - ultimoLCD >= 1000UL) {
     ultimoLCD = ahora_ms;
 
-    TiempoRTC t = ds1302_getDateTime();
+    // Reutiliza la lectura RTC del inicio del loop (no releer)
 
     // Linea 0: "DD/MM  HH:MM:SS" (16 chars exactos)
     lcd.setCursor(0, 0);
-    if (t.dia    < 10) lcd.print(F("0")); lcd.print(t.dia);
+    if (ahora.dia    < 10) lcd.print(F("0")); lcd.print(ahora.dia);
     lcd.print(F("/"));
-    if (t.mes    < 10) lcd.print(F("0")); lcd.print(t.mes);
+    if (ahora.mes    < 10) lcd.print(F("0")); lcd.print(ahora.mes);
     lcd.print(F("  "));
-    if (t.hora   < 10) lcd.print(F("0")); lcd.print(t.hora);
+    if (ahora.hora   < 10) lcd.print(F("0")); lcd.print(ahora.hora);
     lcd.print(F(":"));
-    if (t.minuto < 10) lcd.print(F("0")); lcd.print(t.minuto);
+    if (ahora.minuto < 10) lcd.print(F("0")); lcd.print(ahora.minuto);
     lcd.print(F(":"));
-    if (t.segundo< 10) lcd.print(F("0")); lcd.print(t.segundo);
+    if (ahora.segundo< 10) lcd.print(F("0")); lcd.print(ahora.segundo);
     lcd.print(F(" "));
 
-    // Linea 1: "Bomba X AUT 2m12s" o "todas apagadas  "
+    // Linea 1: estado actual
     lcd.setCursor(0, 1);
     if (bombaEncendida >= 0) {
       unsigned long transcurrido = (ahora_ms - inicioEncendido) / 1000UL;
       unsigned long total    = (unsigned long)configBomba[bombaEncendida].duracionMinutos * 60UL;
       unsigned long restante = (total > transcurrido) ? (total - transcurrido) : 0;
-      lcd.print(F("Bomba "));
+      lcd.print(secRecIdx >= 0 ? F("REC ") : (esManual ? F("MAN ") : F("AUT ")));
+      lcd.print(F("B"));
       lcd.print(bombaEncendida + 1);
-      lcd.print(esManual ? F(" MAN ") : F(" AUT "));
+      lcd.print(F(" "));
       lcd.print(restante / 60);
       lcd.print(F("m"));
       if ((restante % 60) < 10) lcd.print(F("0"));
       lcd.print(restante % 60);
-      lcd.print(F("s "));
+      lcd.print(F("s  "));
     } else {
       lcd.print(F("todas apagadas  "));
     }
@@ -660,17 +760,16 @@ void loop() {
   if (ahora_ms - ultimoPrint >= 10000UL) {
     ultimoPrint = ahora_ms;
 
-    TiempoRTC t = ds1302_getDateTime();
-
-    if (!ds1302_esValido(t)) {
+    // Reutiliza la lectura RTC del inicio del loop (no releer)
+    if (!ds1302_esValido(ahora)) {
       Serial.println(F("[!] RTC sin respuesta — verifica cableado CLK=A1 DAT=A2 RST=A3"));
     } else {
       Serial.print(F("Hora: "));
-      if (t.hora   < 10) Serial.print(F("0")); Serial.print(t.hora);
+      if (ahora.hora   < 10) Serial.print(F("0")); Serial.print(ahora.hora);
       Serial.print(F(":"));
-      if (t.minuto < 10) Serial.print(F("0")); Serial.print(t.minuto);
+      if (ahora.minuto < 10) Serial.print(F("0")); Serial.print(ahora.minuto);
       Serial.print(F(":"));
-      if (t.segundo < 10) Serial.print(F("0")); Serial.print(t.segundo);
+      if (ahora.segundo < 10) Serial.print(F("0")); Serial.print(ahora.segundo);
 
       if (bombaEncendida >= 0) {
         unsigned long transcurrido = (ahora_ms - inicioEncendido) / 1000UL;
